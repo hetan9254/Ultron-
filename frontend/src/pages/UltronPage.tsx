@@ -953,6 +953,9 @@ export function UltronPage() {
   const playKokoro = useCallback(async (blob: Blob, runId: number) => {
     const ctx = ctxRef.current ?? new AudioContext();
     ctxRef.current = ctx;
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => undefined);
+    }
     if (!outAnalyserRef.current) {
       const out = ctx.createAnalyser();
       out.fftSize = 1024;
@@ -1135,8 +1138,16 @@ export function UltronPage() {
           const blob = await audio;
           if (runId !== runIdRef.current) return;
           if (phaseRef.current !== 'speaking') go('speaking');
-          if (engine !== 'browser' && blob) await playKokoro(blob, runId);
-          else await playBrowser(clean, runId);
+          if (engine !== 'browser' && blob) {
+            try {
+              await playKokoro(blob, runId);
+            } catch (e) {
+              console.warn('[ultron] Audio playback failed, falling back to browser voice:', e);
+              await playBrowser(clean, runId);
+            }
+          } else {
+            await playBrowser(clean, runId);
+          }
         });
       };
 
@@ -1348,6 +1359,7 @@ export function UltronPage() {
       const engine = isSynced() ? s.engine : 'browser';
       for (const part of shown.match(/[^.!?…।]+[.!?…।]*\s*/g) || [shown]) {
         if (runId !== runIdRef.current) return;
+        if (!/[a-z0-9\u0900-\u097f]/i.test(part)) continue;
         if (engine !== 'browser') {
           const blob = await (engine === 'ultron'
             ? ultronSpeech(part)
@@ -1355,8 +1367,14 @@ export function UltronPage() {
             console.warn('[ultron] Announcement voice failed, falling back:', e);
             return null;
           });
-          if (blob) await playKokoro(blob, runId);
-          else await playBrowser(part, runId);
+          if (blob) {
+            try {
+              await playKokoro(blob, runId);
+            } catch (e) {
+              console.warn('[ultron] Announcement playback failed, falling back:', e);
+              await playBrowser(part, runId);
+            }
+          } else await playBrowser(part, runId);
         } else await playBrowser(part, runId);
       }
       markSpoke();

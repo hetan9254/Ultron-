@@ -2733,8 +2733,11 @@ def ultron_speak(req: _SpeakRequest, request: Request) -> Response:
     try:
         audio, sr = ultron_voice.synth(req.text)
     except Exception as exc:
-        logger.warning("Ultron voice failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=503, detail="voice unavailable") from exc
+        logger.warning("Ultron voice failed (%s): %s", type(exc).__name__, exc)
+        raise HTTPException(
+            status_code=503,
+            detail=f"voice unavailable ({type(exc).__name__})",
+        ) from exc
     return Response(
         ultron_voice.wav_bytes(audio, sr),
         media_type="audio/wav",
@@ -3092,7 +3095,13 @@ async def ultron_voice_learn(request: Request) -> dict[str, Any]:
     import asyncio
     import io
 
-    from faster_whisper.audio import decode_audio
+    try:
+        from faster_whisper.audio import decode_audio
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Voice enrollment requires faster-whisper (uv sync --extra desktop)",
+        ) from exc
 
     from ultron import voice_id
 
@@ -3103,7 +3112,13 @@ async def ultron_voice_learn(request: Request) -> dict[str, Any]:
         data = await f.read()
         if len(data) > 5_000_000:
             raise HTTPException(status_code=413, detail="Recording too long")
-        clips.append(await asyncio.to_thread(decode_audio, io.BytesIO(data)))
+        try:
+            clips.append(await asyncio.to_thread(decode_audio, io.BytesIO(data)))
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Could not decode audio: {exc}",
+            ) from exc
     short = sum(len(c) < voice_id.SR * 1.5 for c in clips)
     if len(clips) < 3 or short:
         raise HTTPException(

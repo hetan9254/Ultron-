@@ -573,8 +573,9 @@ class Mouth:
                     audio = self._edge(text)
                 except Exception as exc:
                     log.warning(
-                        "Online voice failed (%s); using the offline voice",
+                        "Online voice failed (%s: %s); using the offline voice",
                         type(exc).__name__,
+                        exc,
                     )
             self.ready.put((gen, text, audio))
 
@@ -695,7 +696,10 @@ def _mic_api() -> int:
 
     if not IS_WIN:
         return sd.default.hostapi
-    return next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
+    return next(
+        (i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME"),
+        sd.default.hostapi,
+    )
 
 
 def pick_mic(wanted: str) -> int | None:
@@ -771,15 +775,32 @@ class Ears:
         return heard
 
     def run(self) -> None:
-        import sounddevice as sd
+        try:
+            import sounddevice as sd
+        except ImportError:
+            log.error("sounddevice is not installed; desktop listening disabled")
+            self.app.set_state("error")
+            return
 
-        wake, stt = self._models()
+        wake = stt = None
+        while wake is None or stt is None:
+            try:
+                wake, stt = self._models()
+            except ImportError:
+                log.error("faster-whisper is not installed; desktop listening disabled")
+                self.app.set_state("error")
+                return
+            except Exception:
+                log.warning("Voice model load failed; retrying in 10 s", exc_info=True)
+                self.app.set_state("error")
+                time.sleep(10)
+
         log.info("Ears ready")
         voice_id.ensure_model()  # first start: fetch it now, for the voice setup
         while True:
             self.restart.clear()
-            dev = pick_mic(self.app.s["mic"])
             try:
+                dev = pick_mic(self.app.s["mic"])
                 with sd.InputStream(
                     samplerate=SR,
                     channels=1,

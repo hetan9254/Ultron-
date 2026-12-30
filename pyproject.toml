@@ -174,13 +174,13 @@ browser = [
     # desktop app (and the browser's own prompts), not just inside web pages.
     "uiautomation>=2.0.20; sys_platform == 'win32'",
 ]
-# Background Ultron desktop app: tray icon, offline "hey Ultron" wake word,
-# screenshots for local screen reading, calendar feed, natural voice.
+# Background Ultron desktop app: tray icon, screenshots for local screen reading,
+# calendar feed, natural voice + metallic FX (wake word uses faster-whisper).
 ultron-desktop = [
     "pystray>=0.19",
     "pillow>=10.0",
-    "openwakeword>=0.6",
     "edge-tts>=7.0",
+    "scipy>=1.11",
     "icalendar>=6.0",
     "recurring-ical-events>=3.0",
 ]

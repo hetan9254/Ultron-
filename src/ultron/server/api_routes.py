@@ -1052,9 +1052,21 @@ async def transcribe_speech(request: Request):
     from ultron import voice_id
 
     if voice_id.active():  # learned the owner's voice: ignore anyone else
-        from faster_whisper.audio import decode_audio
+        try:
+            from faster_whisper.audio import decode_audio
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Voice ID requires faster-whisper (uv sync --extra desktop)",
+            ) from exc
 
-        clip = await asyncio.to_thread(decode_audio, io.BytesIO(audio_bytes))
+        try:
+            clip = await asyncio.to_thread(decode_audio, io.BytesIO(audio_bytes))
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Could not decode audio: {exc}",
+            ) from exc
         if not await asyncio.to_thread(voice_id.is_owner, clip):
             return {"text": "", "ignored": "not the owner's voice"}
 

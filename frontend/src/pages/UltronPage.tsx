@@ -260,7 +260,16 @@ async function ultronSpeech(text: string, signal?: AbortSignal): Promise<Blob> {
     body: JSON.stringify({ text: text.slice(0, 1500) }),
     signal,
   });
-  if (!r.ok) throw new Error(`voice ${r.status}`);
+  if (!r.ok) {
+    let detail = '';
+    try {
+      const body = await r.json();
+      if (typeof body?.detail === 'string') detail = body.detail;
+    } catch {
+      /* keep status-only message */
+    }
+    throw new Error(detail ? `${detail} (${r.status})` : `voice ${r.status}`);
+  }
   return r.blob();
 }
 
@@ -972,6 +981,7 @@ export function UltronPage() {
         const hindi = isHindi(text);
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
         if (onPhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang, isMaleVoice(s.kokoroVoice), s.rate).catch(() => undefined).then(resolve);
+        if (typeof speechSynthesis === 'undefined') return resolve();
         const u = new SpeechSynthesisUtterance(text);
         const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
         if (v) u.voice = v;
@@ -996,7 +1006,7 @@ export function UltronPage() {
       l.length && l[l.length - 1].role === 'ultron' && !l[l.length - 1].text ? l.slice(0, -1) : l,
     );
     if (onPhone()) stopNative();
-    else speechSynthesis.cancel();
+    else if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
     try {
       sourceRef.current?.stop();
     } catch {
@@ -1110,9 +1120,15 @@ export function UltronPage() {
         if (!/[a-z0-9\u0900-\u097f]/i.test(clean)) return; // Hindi-only sentences are speech too
         const audio =
           engine === 'kokoro'
-            ? synthesizeSpeech(clean, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch(() => null)
+            ? synthesizeSpeech(clean, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch((e) => {
+                console.warn('[ultron] Kokoro voice failed, falling back:', e);
+                return null;
+              })
             : engine === 'ultron'
-              ? ultronSpeech(clean, abort.signal).catch(() => null)
+              ? ultronSpeech(clean, abort.signal).catch((e) => {
+                  console.warn('[ultron] Ultron voice failed, falling back:', e);
+                  return null;
+                })
               : null;
         playing = playing.then(async () => {
           if (runId !== runIdRef.current) return;
@@ -1329,12 +1345,16 @@ export function UltronPage() {
       say({ role: 'ultron', text: shown });
       spokenRef.current = shown;
       go('speaking');
+      const engine = isSynced() ? s.engine : 'browser';
       for (const part of shown.match(/[^.!?…।]+[.!?…।]*\s*/g) || [shown]) {
         if (runId !== runIdRef.current) return;
-        if (s.engine !== 'browser') {
-          const blob = await (s.engine === 'ultron'
+        if (engine !== 'browser') {
+          const blob = await (engine === 'ultron'
             ? ultronSpeech(part)
-            : synthesizeSpeech(part, { voiceId: s.kokoroVoice, speed: s.rate })).catch(() => null);
+            : synthesizeSpeech(part, { voiceId: s.kokoroVoice, speed: s.rate })).catch((e) => {
+            console.warn('[ultron] Announcement voice failed, falling back:', e);
+            return null;
+          });
           if (blob) await playKokoro(blob, runId);
           else await playBrowser(part, runId);
         } else await playBrowser(part, runId);

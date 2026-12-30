@@ -8,7 +8,9 @@ Tune with ULTRON_VOICE / ULTRON_PITCH / ULTRON_FX (0 = clean, 1 = default, 2 = h
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import io
+import logging
 import os
 import re
 import threading
@@ -16,6 +18,8 @@ import threading
 import numpy as np
 
 from ultron import languages
+
+log = logging.getLogger("ultron.voice")
 
 VOICE = os.environ.get("ULTRON_VOICE", "en-US-ChristopherNeural")
 PITCH = os.environ.get("ULTRON_PITCH", "-12Hz")
@@ -39,12 +43,15 @@ def is_hindi(text: str) -> bool:
 
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
     """Metallic resonance + a second, slightly late voice + a faint digital buzz."""
-    from scipy.signal import butter, lfilter
-
     k = float(os.environ.get("ULTRON_FX", "1")) if amount is None else amount
     x = audio.mean(axis=1) if audio.ndim > 1 else audio
     x = x.astype(np.float32)
-    if k <= 0:
+    if k <= 0 or len(x) == 0:
+        return x
+    try:
+        from scipy.signal import butter, lfilter
+    except ImportError:
+        log.warning("scipy is not installed; playing Ultron voice without metallic FX")
         return x
     d = int(sr * 0.0085)  # ~118 Hz comb = hollow metal-mask ring
     a = np.zeros(d + 1)
@@ -70,15 +77,19 @@ def warm() -> None:
     """
 
     def load() -> None:
-        import edge_tts  # noqa: F401
-        import scipy.signal  # noqa: F401
-        import soundfile  # noqa: F401
+        for mod in ("edge_tts", "scipy.signal", "soundfile"):
+            try:
+                __import__(mod)
+            except Exception as exc:
+                log.debug("Optional voice library %s not preloaded: %s", mod, exc)
 
     threading.Thread(target=load, name="ultron-voice-warm", daemon=True).start()
 
 
 def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
     """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet (Edge TTS)."""
+    if not text or not text.strip():
+        raise ValueError("No text to synthesize")
     import edge_tts
     import soundfile as sf
 
@@ -94,7 +105,18 @@ def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
                 buf += chunk["data"]
         return buf
 
-    data, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        raw = asyncio.run(grab())
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            raw = pool.submit(asyncio.run, grab()).result()
+
+    if not raw:
+        raise RuntimeError("Edge TTS returned no audio")
+
+    data, sr = sf.read(io.BytesIO(raw), dtype="float32")
     return fx(data, sr), sr
 
 
